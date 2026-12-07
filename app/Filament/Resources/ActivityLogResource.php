@@ -36,6 +36,8 @@ class ActivityLogResource extends Resource
         ])->filters([
             SelectFilter::make('event')->label('Activity type')->options([
                 'candidate.email_submitted' => 'Candidate email submitted',
+                'mailbox.reply_submitted' => 'Mailbox reply submitted',
+                'mailbox.reply_uncertain' => 'Mailbox reply delivery unconfirmed',
                 'offer.submitted' => 'Offer letter email submitted',
                 'offer.sending' => 'Offer letter sending',
                 'offer.resending' => 'Offer letter resending',

@@ -11,7 +11,6 @@ use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Log;
-use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
@@ -24,14 +23,14 @@ class CandidateOutreachService
         return $template?->round_number === 1 ? 'invitation' : 'careers';
     }
 
-    public static function fromAddress(?EmailTemplate $template = null): string
+    public static function fromAddress(?EmailTemplate $template = null, ?User $actor = null): string
     {
-        return trim((string) config('mail.mailers.'.self::mailerFor($template).'.from.address'));
+        return app(RecruitmentMailer::class)->fromAddress(self::mailerFor($template), $actor);
     }
 
-    public static function defaultToAddress(?EmailTemplate $template = null): string
+    public static function defaultToAddress(?EmailTemplate $template = null, ?User $actor = null): string
     {
-        return trim((string) (config('mail.candidate_to_address') ?: self::fromAddress($template)));
+        return trim((string) (config('mail.candidate_to_address') ?: self::fromAddress($template, $actor)));
     }
 
     private function selected(User $actor, array $ids): Collection
@@ -117,7 +116,7 @@ class CandidateOutreachService
         }
         $recipients = $records->pluck('email')->map(fn ($email) => strtolower(trim($email)))->unique()->values()->all();
         $mailer = self::mailerFor($template);
-        $to = self::defaultToAddress($template);
+        $to = self::defaultToAddress($template, $actor);
         if (! filter_var($to, FILTER_VALIDATE_EMAIL)) {
             throw ValidationException::withMessages(['body' => 'Set a valid company mailbox in MAIL_TO_ADDRESS or the selected mail account From address before sending.']);
         }
@@ -127,6 +126,7 @@ class CandidateOutreachService
         if (! in_array(config("mail.mailers.{$mailer}.transport"), ['smtp', 'sendmail', 'ses', 'ses-v2', 'mailgun', 'postmark', 'resend'], true)) {
             throw ValidationException::withMessages(['body' => "Configure SMTP delivery for the {$mailer} mail account first. Its current transport does not send candidate emails."]);
         }
+        $outgoingMailer = app(RecruitmentMailer::class)->forUser($actor, $mailer);
         // Claim once before delivery; never automatically retry an ambiguous SMTP result.
         $claimed = DB::table('candidate_email_batches')->insertOrIgnore([
             'token' => $values['token'], 'actor_id' => $actor->id,
@@ -148,7 +148,7 @@ class CandidateOutreachService
         }
         try {
             // Only the company mailbox is in To; candidate addresses remain in BCC.
-            $sent = Mail::mailer($mailer)->to($to)->bcc($recipients)->send(new CandidateAssessmentInvitation($values['subject'], $values['body'], $values['body_format'] ?? 'plain'));
+            $sent = $outgoingMailer->to($to)->bcc($recipients)->send(new CandidateAssessmentInvitation($values['subject'], $values['body'], $values['body_format'] ?? 'plain'));
             if ($sent === null) {
                 throw new \RuntimeException('Mail delivery was cancelled.');
             }
@@ -159,14 +159,15 @@ class CandidateOutreachService
             throw ValidationException::withMessages(['body' => "Email attempt #{$attemptId}: Delivery could not be confirmed. The original error is in storage/logs/laravel.log. Check the mail provider before retrying; some recipients may have been accepted."]);
         }
         $submittedAt = now();
-        DB::transaction(function () use ($actor, $records, $template, $values, $submittedAt, $mailer, $to) {
+        DB::transaction(function () use ($actor, $records, $template, $values, $submittedAt, $mailer, $to, $sent) {
             DB::table('candidate_email_batches')->where('token', $values['token'])->update(['status' => 'submitted', 'updated_at' => $submittedAt]);
             foreach ($records as $record) {
                 app(AuditService::class)->record($actor, $record, 'candidate.email_submitted', [], [
                     'batch' => $values['token'],
+                    'message_id' => $sent->getMessageId(),
                     'candidate_name' => $record->full_name,
                     'candidate_email' => strtolower(trim($record->email)),
-                    'from' => self::fromAddress($template),
+                    'from' => self::fromAddress($template, $actor),
                     'to' => $to,
                     'recipient_type' => 'BCC',
                     'mailer' => $mailer,

@@ -7,7 +7,7 @@ return [
         'employment_type' => 'Full-Time',
         'probation_months' => 3,
         'annual_package' => '300000.00',
-        'professional_tax_category' => null,
+        'professional_tax_category' => 'male',
         'salary_payment_day' => 1,
         'signatory_name' => 'Shaurya Johari',
         'signatory_designation' => 'HR Manager',

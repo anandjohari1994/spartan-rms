@@ -13,8 +13,8 @@ use Filament\Actions\BulkAction;
 use Filament\Forms\Components\DatePicker;
 use Filament\Forms\Components\Hidden;
 use Filament\Forms\Components\Select;
-use Filament\Forms\Components\TextInput;
 use Filament\Forms\Components\Textarea;
+use Filament\Forms\Components\TextInput;
 use Filament\Notifications\Notification;
 use Filament\Resources\Resource;
 use Filament\Schemas\Components\Section;
@@ -87,13 +87,13 @@ class OfferLetterResource extends Resource
                 TextInput::make('annual_package')->label('Annual package (CTC)')->prefix('INR')->numeric()->step('0.01')->minValue(1)->maxValue(999999999.99)->required()->live(debounce: 500)
                     ->helperText('Example: enter 600000 for a 6 lakh annual package.'),
                 TextInput::make('salary_payment_day')->label('Salary payment day of following month')->numeric()->integer()->minValue(1)->maxValue(31)->required(),
-                Select::make('professional_tax_category')->label('Maharashtra Professional Tax category')->options(OfferSalaryCalculator::PROFESSIONAL_TAX_CATEGORIES)->required()->live()->columnSpanFull()
+                Select::make('professional_tax_category')->label('Maharashtra Professional Tax category')->options(OfferSalaryCalculator::PROFESSIONAL_TAX_CATEGORIES)->default(fn () => config('offer_letters.defaults.professional_tax_category'))->required()->live()->columnSpanFull()
                     ->helperText('Select the applicable Maharashtra salary category. Choose statutory exemption only after HR verifies eligibility. Tax is calculated on gross salary; the monthly column shows a regular month, with February tax noted separately.'),
                 View::make('filament.offer-salary-breakdown')->viewData(fn (Get $get) => ['breakdown' => app(OfferSalaryCalculator::class)->preview($get('annual_package'), $get('professional_tax_category')), 'components' => OfferLetterPdf::SALARY_COMPONENTS])->columnSpanFull(),
             ]),
             Section::make('Signatory and optional clause')->columns(2)->schema([
                 $text('signatory_name'), $text('signatory_designation'),
-                Select::make('optional_clause')->label('Optional clause 4.7')->options(['include' => 'Include clause 4.7', 'omit' => 'Omit clause 4.7'])->required()->columnSpanFull()
+                Select::make('optional_clause')->label('Optional clause 4.7')->options(['include' => 'Include clause 4.7', 'omit' => 'Omit clause 4.7'])->default(fn () => config('offer_letters.defaults.optional_clause'))->required()->columnSpanFull()
                     ->helperText('The reference marks this clause as optional. If included: if the client does not select the candidate, the Company may consider other opportunities or review/end employment under the Employment Agreement and applicable law. The internal HR instruction is removed from issued letters.'),
             ]),
         ];
@@ -167,7 +167,11 @@ class OfferLetterResource extends Resource
             ])->toolbarActions([
                 BulkAction::make('sendOffers')->label('Send selected offer letters')->icon('heroicon-o-paper-airplane')->requiresConfirmation()
                     ->modalHeading('Send selected offer letters')->modalDescription('Each candidate receives only their own saved PDF. Preview all drafts first. The entire selection must have current, unsent drafts and valid email addresses. Maximum 25 candidates per send.')
-                    ->schema([Hidden::make('revisions')->default(fn (Collection $records) => $records->mapWithKeys(fn (Candidate $record) => [$record->id => $record->offerLetter?->revision])->all())])
+                    // Selected records are injected into the action, not field default closures.
+                    ->fillForm(fn (Collection $records) => [
+                        'revisions' => $records->mapWithKeys(fn (Candidate $record) => [$record->id => $record->offerLetter?->revision])->all(),
+                    ])
+                    ->schema([Hidden::make('revisions')])
                     ->databaseTransaction(false)->deselectRecordsAfterCompletion()
                     ->action(function (Collection $records, array $data, Schema $schema) {
                         $result = ActionFeedback::run($schema, fn () => app(OfferLetterService::class)->send(auth()->user(), $records->modelKeys(), $data['revisions'] ?? []));

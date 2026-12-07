@@ -110,6 +110,35 @@ class CandidateOutreachTest extends TestCase
         }
     }
 
+    public function test_hr_round_one_and_two_use_actor_mailbox_and_profile_password_and_log_sender(): void
+    {
+        config(['mail.mailers.invitation.password' => 'test-invitation', 'mail.mailers.careers.password' => 'test-careers']);
+        $captured = [];
+        Mail::extend('smtp', function ($settings) use (&$captured) {
+            $captured[] = $settings;
+
+            return $this->transport;
+        });
+        $candidate = $this->candidate(0);
+        $this->actingAs($this->admin); // Explicit actor controls the sender, not ambient authentication.
+        foreach ([1, 2] as $round) {
+            if ($round === 2) {
+                $candidate->interviewRounds()->where('round_number', 1)->update(['status' => 'Passed']);
+            }
+            $template = EmailTemplate::where('code', 'round_'.$round.'_invitation')->firstOrFail();
+            $this->assertSame($this->hr->email, CandidateOutreachService::fromAddress($template, $this->hr));
+            app(CandidateOutreachService::class)->email($this->hr, [$candidate->id], [...$this->message(), 'email_template_id' => $template->id]);
+            $message = $this->transport->messages()->last()->getOriginalMessage();
+            $this->assertSame($this->hr->email, $message->getFrom()[0]->getAddress());
+            $this->assertSame($this->hr->email, $message->getTo()[0]->getAddress());
+            $this->assertSame($candidate->email, $message->getBcc()[0]->getAddress());
+            $log = ActivityLog::where('event', 'candidate.email_submitted')->latest('id')->firstOrFail();
+            $this->assertSame($this->hr->email, $log->new_values['from']);
+        }
+        $this->assertSame([$this->hr->email, $this->hr->email], array_column($captured, 'username'));
+        $this->assertSame(['test-invitation', 'test-careers'], array_column($captured, 'password'));
+    }
+
     public function test_one_message_uses_company_to_and_deduplicates_candidate_bcc_addresses(): void
     {
         $a = $this->candidate(0);
@@ -279,7 +308,8 @@ class CandidateOutreachTest extends TestCase
         $mail = $this->transport->messages()->first()->getOriginalMessage();
         $this->assertCount(2, $mail->getBcc());
         $this->assertCount(1, $mail->getTo());
-        $this->assertSame('invitation@spartaninfosoft.com', $mail->getTo()[0]->getAddress());
+        $this->assertSame($this->hr->email, $mail->getTo()[0]->getAddress());
+        $this->assertSame($this->hr->email, $mail->getFrom()[0]->getAddress());
         $this->assertSame([], $mail->getCc());
         foreach ([$a, $b] as $candidate) {
             $round = $candidate->interviewRounds()->where('round_number', 1)->first();

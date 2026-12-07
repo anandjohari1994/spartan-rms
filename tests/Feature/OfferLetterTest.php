@@ -2,21 +2,21 @@
 
 namespace Tests\Feature;
 
-use App\Filament\Resources\OfferLetterResource\Pages\ListOfferLetters;
+use App\Filament\Pages\Reports;
 use App\Filament\Resources\ActivityLogResource\Pages\ListActivityLogs;
+use App\Filament\Resources\OfferLetterResource\Pages\ListOfferLetters;
 use App\Models\ActivityLog;
 use App\Models\Candidate;
 use App\Models\JobPosition;
 use App\Models\OfferLetterDelivery;
 use App\Models\User;
 use App\Services\CandidateService;
-use App\Services\EmailActivityDetails;
 use App\Services\DashboardService;
-use App\Services\ReportService;
-use App\Filament\Pages\Reports;
+use App\Services\EmailActivityDetails;
 use App\Services\OfferLetterPdf;
 use App\Services\OfferLetterService;
 use App\Services\OfferSalaryCalculator;
+use App\Services\ReportService;
 use Database\Seeders\DatabaseSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Mail\Events\MessageSending;
@@ -406,7 +406,10 @@ class OfferLetterTest extends TestCase
         $b = $this->candidate(1);
         $first = $this->draft($a);
         $second = $this->draft($b);
-        Livewire::test(ListOfferLetters::class)->callTableBulkAction('sendOffers', [$a, $b], ['revisions' => [$a->id => $first->revision, $b->id => $second->revision]])->assertHasNoActionErrors();
+        Livewire::test(ListOfferLetters::class)
+            ->mountTableBulkAction('sendOffers', [$a, $b])
+            ->assertSet('mountedActions.0.data.revisions', [$a->id => $first->revision, $b->id => $second->revision])
+            ->callMountedTableBulkAction()->assertHasNoActionErrors();
         $this->assertCount(2, $this->transport->messages());
         foreach ($this->transport->messages()->values() as $i => $message) {
             $mail = $message->getOriginalMessage();
@@ -432,6 +435,55 @@ class OfferLetterTest extends TestCase
         Livewire::test(ListOfferLetters::class)->callTableAction('sendOffer', $candidate, ['revision' => $offer->revision])->assertHasNoActionErrors();
         $this->assertCount(1, $this->transport->messages());
         $this->assertSame('submitted', $offer->fresh()->status);
+    }
+
+    public function test_bulk_confirmation_rejects_a_draft_changed_after_the_modal_opened(): void
+    {
+        $a = $this->candidate();
+        $b = $this->candidate(1);
+        $first = $this->draft($a);
+        $second = $this->draft($b);
+        $page = Livewire::test(ListOfferLetters::class)->mountTableBulkAction('sendOffers', [$a, $b]);
+        app(OfferLetterService::class)->saveDraft($this->admin, $b, [...self::details(), 'revision' => $second->revision, 'designation' => 'Updated role']);
+        $page->callMountedTableBulkAction()->assertHasActionErrors(['offer']);
+        $this->assertCount(0, $this->transport->messages());
+        $this->assertSame('draft', $first->fresh()->status);
+        $this->assertSame('draft', $second->fresh()->status);
+        $this->assertSame(0, OfferLetterDelivery::count());
+    }
+
+    public function test_bulk_confirmation_does_not_resend_an_already_submitted_offer(): void
+    {
+        $a = $this->candidate();
+        $b = $this->candidate(1);
+        $first = $this->draft($a);
+        $second = $this->draft($b);
+        app(OfferLetterService::class)->send($this->admin, [$a->id], [$a->id => $first->revision]);
+        Livewire::test(ListOfferLetters::class)->callTableBulkAction('sendOffers', [$a, $b])->assertHasActionErrors(['offer']);
+        $this->assertCount(1, $this->transport->messages());
+        $this->assertSame('draft', $second->fresh()->status);
+        $this->assertSame(1, OfferLetterDelivery::count());
+    }
+
+    public function test_hr_offer_uses_actor_mailbox_with_hr_profile_password_and_logs_actual_sender(): void
+    {
+        config(['mail.mailers.hr.password' => 'test-offer-password']);
+        $captured = null;
+        Mail::extend('smtp', function ($settings) use (&$captured) {
+            $captured = $settings;
+
+            return $this->transport;
+        });
+        $candidate = $this->candidate();
+        $offer = $this->draft($candidate);
+        app(OfferLetterService::class)->send($this->hr, [$candidate->id], [$candidate->id => $offer->revision]);
+        $this->assertSame($this->hr->email, $captured['username']);
+        $this->assertSame('test-offer-password', $captured['password']);
+        $message = $this->transport->messages()->first()->getOriginalMessage();
+        $this->assertSame($this->hr->email, $message->getFrom()[0]->getAddress());
+        $this->assertSame($candidate->email, $message->getTo()[0]->getAddress());
+        $this->assertCount(1, $message->getAttachments());
+        $this->assertSame($this->hr->email, ActivityLog::where('event', 'offer.submitted')->firstOrFail()->new_values['from']);
     }
 
     public function test_whole_selection_is_checked_before_any_delivery(): void

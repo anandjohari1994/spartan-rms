@@ -9,7 +9,6 @@ use App\Models\OfferLetterDelivery;
 use App\Models\User;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
-use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
@@ -62,6 +61,12 @@ class OfferLetterService
         $previousLeaveDefault = 'Annual/earned leave, casual leave, sick leave and holidays will be provided under Company policy and applicable law. Planned leave requires prior approval; illness or emergencies should be reported promptly. Accrual, carry-forward and encashment follow the applicable policy and statutory requirements. Statutory leave entitlements are preserved. The Company will communicate the leave policy and holiday calendar at onboarding.';
         if (($details['leave_policy'] ?? null) === $previousLeaveDefault) {
             $details['leave_policy'] = config('offer_letters.defaults.leave_policy');
+        }
+
+        foreach (['professional_tax_category', 'optional_clause'] as $field) {
+            if (trim((string) ($details[$field] ?? '')) === '') {
+                $details[$field] = config("offer_letters.defaults.{$field}");
+            }
         }
 
         return [...config('offer_letters.defaults'), ...$details];
@@ -163,6 +168,7 @@ class OfferLetterService
         if (! in_array(config("mail.mailers.{$mailer}.transport"), ['smtp', 'sendmail', 'ses', 'ses-v2', 'mailgun', 'postmark', 'resend'], true)) {
             throw ValidationException::withMessages(['offer' => 'Configure SMTP delivery for the HR mail account before sending offer letters.']);
         }
+        $outgoingMailer = app(RecruitmentMailer::class)->forUser($actor, $mailer);
         $attempts = DB::transaction(function () use ($actor, $ids, $revisions, $resendToken) {
             $candidates = Candidate::whereKey($ids)->orderBy('id')->lockForUpdate()->get();
             if ($candidates->count() !== count($ids)) {
@@ -210,7 +216,7 @@ class OfferLetterService
         $result = ['submitted' => 0, 'uncertain' => 0];
         foreach ($attempts as [$offer, $attempt]) {
             try {
-                $sent = Mail::mailer($mailer)->to($offer->recipient)->send(new CandidateOfferLetter($offer->details, $this->pdf($offer), 'conditional-offer-'.$offer->candidate_id.'.pdf'));
+                $sent = $outgoingMailer->to($offer->recipient)->send(new CandidateOfferLetter($offer->details, $this->pdf($offer), 'conditional-offer-'.$offer->candidate_id.'.pdf'));
                 if ($sent === null) {
                     throw new \RuntimeException('Offer letter mail was cancelled.');
                 }

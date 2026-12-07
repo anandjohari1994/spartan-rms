@@ -11,7 +11,7 @@ class EmailActivityDetails
     public function forRecord(ActivityLog $record): ?array
     {
         $values = $record->new_values ?? [];
-        if (in_array($record->event, ['candidate.email_submitted', 'offer.submitted']) && isset($values['candidate_email'])) {
+        if (in_array($record->event, ['candidate.email_submitted', 'offer.submitted', 'mailbox.reply_submitted', 'mailbox.reply_uncertain']) && isset($values['candidate_email'])) {
             return $values;
         }
 
