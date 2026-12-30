@@ -68,7 +68,24 @@ class OfferLetterPdf
             $pdf->AddPage('P', [$page['width'], $page['height']]);
             $pdf->useTemplate($pdf->importPage($index + 1));
             foreach ($page['entries'] as $entry) {
-                $runs = array_map(fn ($run) => [...$run, 'text' => isset($run['key']) ? (string) $values[$run['key']] : $run['text']], $entry['runs']);
+                $runs = array_map(fn ($run) => [...$run, 'text' => isset($run['key']) ? (string) ($values[$run['key']] ?? '') : $run['text']], $entry['runs']);
+                $addressKeys = ['address_line_1', 'address_line_2', 'state', 'pin_code'];
+                $entryKeys = array_column($entry['runs'], 'key');
+                if (array_intersect($entryKeys, $addressKeys)) {
+                    $present = array_filter(array_intersect_key($values, array_flip(array_intersect($entryKeys, $addressKeys))), fn ($value) => trim((string) $value) !== '');
+                    if (! $present) {
+                        $runs = [['text' => '', 'bold' => false]];
+                    } elseif (in_array('state', $entryKeys, true) && in_array('pin_code', $entryKeys, true) && count($present) === 1) {
+                        $runs = [['text' => (string) reset($present), 'bold' => false]];
+                    } elseif (in_array('address_line_1', $entryKeys, true) || in_array('address_line_2', $entryKeys, true)) {
+                        foreach ($runs as &$run) {
+                            if (($run['text'] ?? '') === ',') {
+                                $run['text'] = '';
+                            }
+                        }
+                        unset($run);
+                    }
+                }
                 if ($entry['multiline'] ?? false) {
                     $this->writeParagraph($pdf, $entry, $runs[0]['text'], $runs[0]['key']);
                     continue;

@@ -87,12 +87,12 @@ class OfferLetterService
             }
             $rules = ['employment_type' => ['required', Rule::in(['Full-Time', 'Contractual', 'Other'])], 'probation_months' => 'required|integer|min:0|max:36', 'salary_payment_day' => 'required|integer|min:1|max:31', 'optional_clause' => ['required', Rule::in(['include', 'omit'])]];
             foreach (self::TEXT_FIELDS as $field => $label) {
-                $rules[$field] = ['required', 'string', 'max:150', 'not_regex:/[\x00-\x1F\x7F\[\]]/'];
+                $rules[$field] = [in_array($field, ['address_line_1', 'address_line_2', 'state', 'pin_code'], true) ? 'nullable' : 'required', 'string', 'max:150', 'not_regex:/[\x00-\x1F\x7F\[\]]/'];
             }
             foreach (self::TERM_FIELDS as $field => $label) {
                 $rules[$field] = ['required', 'string', 'max:'.($field === 'leave_policy' ? 600 : 80), 'not_regex:/[\x00-\x1F\x7F\[\]]/'];
             }
-            $rules['pin_code'] = 'required|digits:6';
+            $rules['pin_code'] = 'nullable|digits:6';
             foreach (self::DATE_FIELDS as $field => $label) {
                 $rules[$field] = ['required', 'date_format:Y-m-d'];
                 if ($field !== 'letter_date') {

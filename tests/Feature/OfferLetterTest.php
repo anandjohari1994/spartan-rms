@@ -84,6 +84,23 @@ class OfferLetterTest extends TestCase
         return app(OfferLetterService::class)->saveDraft($this->admin, $candidate, self::details());
     }
 
+    public function test_offer_can_be_prepared_without_address_fields(): void
+    {
+        $candidate = $this->candidate();
+        $details = [...self::details(), 'address_line_1' => null, 'address_line_2' => null, 'state' => null, 'pin_code' => null];
+        $service = app(OfferLetterService::class);
+        $offer = $service->saveDraft($this->admin, $candidate, $details);
+
+        $this->assertStringStartsWith('%PDF-', $service->pdf($offer));
+        foreach (['address_line_1', 'address_line_2', 'state', 'pin_code'] as $field) {
+            $this->assertEmpty($offer->details[$field] ?? null);
+        }
+
+        $offer = $service->saveDraft($this->admin, $candidate, [...$details, 'state' => 'Maharashtra', 'revision' => $offer->revision]);
+        $this->assertStringStartsWith('%PDF-', $service->pdf($offer));
+        $this->assertSame('Maharashtra', $offer->details['state']);
+    }
+
     public function test_offer_email_activity_snapshots_actual_message_for_send_and_resend(): void
     {
         $candidate = $this->candidate();

@@ -71,7 +71,9 @@ class OfferLetterResource extends Resource
         return [
             Hidden::make('revision'),
             Section::make('Candidate and offer details')->description('The candidate name and email come from the candidate profile. Save a draft, preview it, then send.')->columns(2)->schema([
-                $text('reference'), $text('address_line_1'), $text('address_line_2'), $text('state'), $text('pin_code'),
+                $text('reference'),
+                ...array_map(fn ($name) => TextInput::make($name)->label(OfferLetterService::TEXT_FIELDS[$name])->maxLength(150), ['address_line_1', 'address_line_2', 'state']),
+                TextInput::make('pin_code')->label('PIN code')->maxLength(6),
             ]),
             Section::make('Position and reporting')->columns(2)->schema([
                 $text('designation'), $text('department'), $text('work_location'),
